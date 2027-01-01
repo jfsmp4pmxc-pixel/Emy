@@ -1,0 +1,79 @@
+name: Train LLM
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_iters:
+        description: 'Số iteration train'
+        required: false
+        default: '600'
+
+permissions:
+  contents: write
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Patch max_iters
+        run: |
+          python - <<'EOF'
+          src = open('llm.py').read()
+          src = src.replace(
+              'self.max_iters     = kw.get("max_iters", 600)',
+              f'self.max_iters     = kw.get("max_iters", ${{ inputs.max_iters }})'
+          )
+          open('llm.py', 'w').write(src)
+          print("Patched max_iters =", "${{ inputs.max_iters }}")
+          EOF
+
+      - name: Train
+        env:
+          TRAIN_ONLY: '1'
+          RETRAIN: '1'
+        run: python llm.py
+
+      - name: Show checkpoints
+        run: ls -lh checkpoints/
+
+      - name: Zip checkpoint
+        run: |
+          cd checkpoints
+          zip -r ../checkpoint.zip .
+          cd ..
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint
+          path: checkpoints/
+          retention-days: 30
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: model-${{ github.run_number }}
+          name: "Model v${{ github.run_number }}"
+          files: |
+            checkpoints/model.pkl
+            checkpoints/tokenizer.pkl
+            checkpoint.zip
+          body: |
+            Model trained on GitHub Actions (run #${{ github.run_number }}).
+
+            **Tải về**:
+            - `checkpoints/model.pkl`
+            - `checkpoints/tokenizer.pkl`
+            - `checkpoint.zip` (cả 2 file, tiện hơn cho mobile)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
